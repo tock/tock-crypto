@@ -6,6 +6,7 @@
 
 pub mod digest;
 pub mod hmac;
+pub mod signer;
 
 #[macro_export]
 macro_rules! count_tts {
