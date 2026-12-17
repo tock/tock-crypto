@@ -5,6 +5,7 @@
 //! Components for cryptographic capsules.
 
 pub mod digest;
+pub mod hmac;
 
 #[macro_export]
 macro_rules! count_tts {
