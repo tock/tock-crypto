@@ -9,3 +9,4 @@
 
 pub mod core;
 pub mod digest;
+pub mod hmac;
