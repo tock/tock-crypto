@@ -38,68 +38,7 @@ use kernel::syscall::{CommandReturn, SyscallDriver};
 use kernel::utilities::cells::{MapCell, OptionalCell};
 use kernel::{ErrorCode, ProcessId};
 
-/// Algorithm identifiers used by command 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(usize)]
-pub enum Algorithm {
-    Md5 = 0,
-    Sha1 = 1,
-    Sha224 = 2,
-    Sha256 = 3,
-    Sha384 = 4,
-    Sha512_224 = 5,
-    Sha512_256 = 6,
-    Sha512 = 7,
-    Sha3_224 = 8,
-    Sha3_256 = 9,
-    Sha3_384 = 10,
-    Sha3_512 = 11,
-    Sm3 = 12,
-}
-
-impl TryFrom<usize> for Algorithm {
-    type Error = ErrorCode;
-
-    fn try_from(value: usize) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Md5),
-            1 => Ok(Self::Sha1),
-            2 => Ok(Self::Sha224),
-            3 => Ok(Self::Sha256),
-            4 => Ok(Self::Sha384),
-            5 => Ok(Self::Sha512_224),
-            6 => Ok(Self::Sha512_256),
-            7 => Ok(Self::Sha512),
-            8 => Ok(Self::Sha3_224),
-            9 => Ok(Self::Sha3_256),
-            10 => Ok(Self::Sha3_384),
-            11 => Ok(Self::Sha3_512),
-            12 => Ok(Self::Sm3),
-            _ => Err(ErrorCode::NOSUPPORT),
-        }
-    }
-}
-
-impl Algorithm {
-    /// Output length in bytes.
-    pub fn digest_len(self) -> usize {
-        match self {
-            Self::Md5 => Md5::DIGEST_LEN,
-            Self::Sha1 => Sha1::DIGEST_LEN,
-            Self::Sha224 => Sha224::DIGEST_LEN,
-            Self::Sha256 => Sha256::DIGEST_LEN,
-            Self::Sha384 => Sha384::DIGEST_LEN,
-            Self::Sha512_224 => Sha512_224::DIGEST_LEN,
-            Self::Sha512_256 => Sha512_256::DIGEST_LEN,
-            Self::Sha512 => Sha512::DIGEST_LEN,
-            Self::Sha3_224 => Sha3_224::DIGEST_LEN,
-            Self::Sha3_256 => Sha3_256::DIGEST_LEN,
-            Self::Sha3_384 => Sha3_384::DIGEST_LEN,
-            Self::Sha3_512 => Sha3_512::DIGEST_LEN,
-            Self::Sm3 => Sm3::DIGEST_LEN,
-        }
-    }
-}
+use crate::abi::digest::Algorithm;
 
 /// Default type for an algorithm that has no peripheral configured.
 pub enum UnavailableDigest {}
