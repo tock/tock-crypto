@@ -48,10 +48,12 @@ pub trait DigestAlgs<D: 'static> {
 }
 
 impl<D: 'static> DigestAlgs<D> for () {
+    #[inline(always)]
     fn supports(_op: Algorithm) -> bool {
         false
     }
 
+    #[inline(always)]
     fn start<E: AsDigestClient<D>>(
         _op: Algorithm,
         _driver: &D,
@@ -66,10 +68,12 @@ impl<D: 'static, A: AlgorithmId, Rest: DigestAlgs<D>> DigestAlgs<D> for (A, Rest
 where
     D: Digest<A>,
 {
+    #[inline(always)]
     fn supports(op: Algorithm) -> bool {
         op == A::ID || Rest::supports(op)
     }
 
+    #[inline(always)]
     fn start<E: AsDigestClient<D>>(
         op: Algorithm,
         driver: &D,
@@ -101,10 +105,12 @@ impl<D: 'static, T: DigestAlgs<D> + 'static> OpSet<D> for DigestOps<T> {
 
     type Client = dyn DigestEngineClient;
 
+    #[inline(always)]
     fn supports(&self, op: Self::Op) -> bool {
         T::supports(op)
     }
 
+    #[inline(always)]
     fn start(
         &self,
         op: Self::Op,

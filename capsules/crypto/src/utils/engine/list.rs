@@ -22,18 +22,22 @@ pub trait EngineList<Op: Copy + Eq, Args: Copy, C: ?Sized + 'static> {
 impl<Op: Copy + Eq, Args: Copy, C: ?Sized + 'static> EngineList<Op, Args, C> for () {
     const LEN: u8 = 0;
 
+    #[inline(always)]
     fn register(&'static self, _client: &'static C, _base: u8) -> Result<(), ErrorCode> {
         Ok(())
     }
 
+    #[inline(always)]
     fn select<F: Fn(u8) -> bool>(&self, _op: Op, _base: u8, _idle: &F) -> Result<u8, ErrorCode> {
         Err(ErrorCode::NOSUPPORT)
     }
 
+    #[inline(always)]
     fn request(&self, _engine: u8) -> Result<(), ErrorCode> {
         Err(ErrorCode::INVAL)
     }
 
+    #[inline(always)]
     fn engine_supports(&self, _engine: u8, _op: Op) -> bool {
         false
     }
@@ -50,11 +54,13 @@ where
 {
     const LEN: u8 = 1 + Rest::LEN;
 
+    #[inline(always)]
     fn register(&'static self, client: &'static C, base: u8) -> Result<(), ErrorCode> {
         self.0.register(client, base)?;
         self.1.register(client, base + 1)
     }
 
+    #[inline(always)]
     fn select<F: Fn(u8) -> bool>(&self, op: Op, base: u8, idle: &F) -> Result<u8, ErrorCode> {
         let is_supported = self.0.ops.supports(op);
         if is_supported && idle(base) {
@@ -67,6 +73,7 @@ where
         }
     }
 
+    #[inline(always)]
     fn request(&self, engine: u8) -> Result<(), ErrorCode> {
         if engine == 0 {
             self.0.request()
@@ -75,6 +82,7 @@ where
         }
     }
 
+    #[inline(always)]
     fn engine_supports(&self, engine: u8, op: Op) -> bool {
         if engine == 0 {
             self.0.ops.supports(op)
