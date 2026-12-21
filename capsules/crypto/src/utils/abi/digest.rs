@@ -7,7 +7,7 @@ use kernel::{
     hil::crypto::digest::{self, DigestAlgorithm},
 };
 
-use crate::abi::AbiId;
+use crate::utils::abi::AbiId;
 
 /// A digest algorithm marker that userspace can select.
 ///
@@ -21,6 +21,8 @@ use crate::abi::AbiId;
 /// The digest and HMAC capsules share this numbering, so an algorithm has the
 /// same number in both.
 pub trait AlgorithmId: AbiId<Algorithm> + DigestAlgorithm {}
+
+impl<T: AbiId<Algorithm> + DigestAlgorithm> AlgorithmId for T {}
 
 macro_rules! algorithms {
     ($($name:ident = $num:literal),+ $(,)?) => {

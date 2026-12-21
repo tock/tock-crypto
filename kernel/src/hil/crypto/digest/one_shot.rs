@@ -12,7 +12,7 @@ pub trait DigestSink {
 
 /// Computes a message digest using algorithm `A`.
 pub trait Digest<A: DigestAlgorithm> {
-    type Sink: DigestSink;
+    type Sink: DigestSink + 'static;
 
     /// Initiate a digest operation over `len` bytes of input.
     ///

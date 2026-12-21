@@ -1,6 +1,6 @@
 use kernel::ErrorCode;
 
-use crate::engine::{Engine, OpSet};
+use crate::utils::engine::{Engine, OpSet};
 
 pub trait EngineList<Op: Copy + Eq, Args: Copy, C: ?Sized + 'static> {
     const LEN: u8;
@@ -82,18 +82,4 @@ where
             self.1.engine_supports(engine - 1, op)
         }
     }
-}
-
-/// Engine list type helper: `Engines![E0, E1]` = `(E0, (E1, ()))`.
-#[macro_export]
-macro_rules! Engines {
-    () => { () };
-    ($t:ty $(, $r:ty)* $(,)?) => { ($t, $crate::Engines![$($r),*]) };
-}
-
-/// Engine list value helper: `engines![e0, e1]` = `(e0, (e1, ()))`.
-#[macro_export]
-macro_rules! engines {
-    () => { () };
-    ($e:expr $(, $r:expr)* $(,)?) => { ($e, $crate::engines![$($r),*]) };
 }

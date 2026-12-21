@@ -3,5 +3,3 @@
 // Copyright Tock Contributors 2026.
 
 //! Components for cryptographic capsules.
-
-pub mod digest;

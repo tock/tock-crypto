@@ -9,7 +9,7 @@
 //! [`DigestClient`] / [`StreamingDigestClient`] define the asynchronous data flow shared by digest implementations.
 
 /// Properties of a message digest algorithm.
-pub trait DigestAlgorithm {
+pub trait DigestAlgorithm: 'static {
     /// Digest length, in bytes.
     const DIGEST_LEN: usize;
 

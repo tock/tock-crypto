@@ -6,10 +6,14 @@
 #![no_std]
 #![no_main]
 
+use capsules_crypto::List;
+use capsules_crypto::digest::{DigestDriver, DigestOps};
+use capsules_crypto::utils::engine::Engine;
 use kernel::capabilities::{self, MemoryAllocationCapability};
 use kernel::component::Component;
 use kernel::debug;
 use kernel::debug::PanicResources;
+use kernel::hil::crypto::digest::{Md5, Sha256};
 use kernel::hil::gpio::{Configure, Output};
 use kernel::hil::symmetric_encryption::AES256;
 use kernel::platform::chip::Chip;
@@ -37,6 +41,9 @@ type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
 type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedMhz<16>>;
 
 type GpioDriver = components::gpio::GpioComponentType<GpioHw>;
+type DigestEngines = capsules_crypto::List![
+    Engine<stm32u545::hash::hash::Hash<'static>, DigestOps<List![Md5, Sha256]>>
+];
 
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
     SingleThreadValue::new();
@@ -69,12 +76,7 @@ struct NucleoU545RE {
     dac: &'static capsules_extra::dac::Dac<'static>,
     gpio: &'static GpioDriver,
     crc: &'static capsules_extra::crc::CrcDriver<'static, stm32u545::crc::CRC<'static>>,
-    hash: &'static capsules_crypto::digest::DigestDriver<
-        stm32u545::hash::hash::Hash<'static>,
-        stm32u545::hash::hash::Hash<'static>,
-        stm32u545::hash::hash::Hash<'static>,
-        stm32u545::hash::hash::Hash<'static>,
-    >,
+    hash: &'static capsules_crypto::digest::DigestDriver<DigestEngines, 1>,
     aes: &'static capsules_extra::symmetric_encryption::aes::AesDriver<
         'static,
         stm32u545::aes::ecb::Aes<'static, AES256>,
@@ -564,23 +566,16 @@ unsafe fn start() -> (
     );
 
     // Hash capsule
-    let Ok(hash) = components::crypto::digest::DigestComponent::new(
-        board_kernel,
-        capsules_crypto::digest::DRIVER_NUM,
-        create_capability!(capabilities::MemoryAllocationCapability),
-    )
-    .with_md5(hash_mutex)
-    .with_sha1(hash_mutex)
-    .with_sha224(hash_mutex)
-    .with_sha256(hash_mutex)
-    .finalize(components::digest_component_static!(
-        md5: stm32u545::hash::hash::Hash<'static>,
-        sha1: stm32u545::hash::hash::Hash<'static>,
-        sha224: stm32u545::hash::hash::Hash<'static>,
-        sha256: stm32u545::hash::hash::Hash<'static>,
-    )) else {
-        panic!("Failed to instantiate a digest capsule");
-    };
+
+    let hash = static_init!(
+        DigestDriver<DigestEngines, 1>,
+        DigestDriver::new(
+            board_kernel.create_grant(capsules_crypto::digest::DRIVER_NUM, &create_capability!(capabilities::MemoryAllocationCapability)),
+            capsules_crypto::list![Engine::new(hash_mutex, DigestOps::new())],
+        )
+    );
+
+    hash.register().expect("digest mutex client capacity");
 
     let crc = components::crc::CrcComponent::new(
         board_kernel,

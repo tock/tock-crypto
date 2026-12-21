@@ -525,7 +525,6 @@ impl DigestSink for Hash<'_> {
     fn absorb<B: ReadByte>(&self, d: &[B]) -> usize {
         match self.transfer_mode.get() {
             TransferMode::DirectStream => {
-                // room is a multiple of 4, so a partial word only ever happens at the end of the message
                 let room = ((self.regs.sr.read(SR::NBWE) * 4) as usize).min(FIFO_SIZE);
                 let n = d.len().min(room);
                 self.write_data_cpu(&d[..n]);
@@ -535,14 +534,14 @@ impl DigestSink for Hash<'_> {
                 let dst = buf.as_mut_slice();
                 let n = d.len().min(dst.len());
                 B::copy_into(&d[..n], &mut dst[..n]);
-                buf.slice(n..); // advance the window: safe even if absorb is called twice
+                buf.slice(n..);
                 n
             }),
         }
     }
 }
 
-impl Digest<Md5> for Hash<'_> {
+impl Digest<Md5> for Hash<'static> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -558,7 +557,7 @@ impl Digest<Md5> for Hash<'_> {
     }
 }
 
-impl Digest<Sha1> for Hash<'_> {
+impl Digest<Sha1> for Hash<'static> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -574,7 +573,7 @@ impl Digest<Sha1> for Hash<'_> {
     }
 }
 
-impl Digest<Sha224> for Hash<'_> {
+impl Digest<Sha224> for Hash<'static> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -590,7 +589,7 @@ impl Digest<Sha224> for Hash<'_> {
     }
 }
 
-impl Digest<Sha256> for Hash<'_> {
+impl Digest<Sha256> for Hash<'static> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {

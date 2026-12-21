@@ -19,45 +19,26 @@
 //! is checked again at every callback, and process exit releases the mutex when
 //! the peripheral finishes.
 
-use core::cell::Cell;
+use core::array::from_fn;
 
 use capsules_core::driver;
-use capsules_core::driver_mutex::{
-    DriverMutex, DriverMutexAny, DriverMutexClient, DriverMutexHandle, DriverMutexRef,
-};
 use kernel::errorcode::into_statuscode;
-use kernel::grant::{AllowRoCount, AllowRwCount, Grant, UpcallCount};
-use kernel::hil::crypto::ReadByte;
-use kernel::hil::crypto::digest::{Digest, DigestClient, DigestSink};
-use kernel::hil::crypto::digest::{
-    DigestAlgorithm, Md5, Sha1, Sha3_224, Sha3_256, Sha3_384, Sha3_512, Sha224, Sha256, Sha384,
-    Sha512, Sha512_224, Sha512_256, Sm3,
-};
-use kernel::processbuffer::{ReadableProcessBuffer, WriteableProcessBuffer};
+use kernel::grant::{AllowRoCount, AllowRwCount, Grant, GrantKernelData, UpcallCount};
+use kernel::processbuffer::{ReadableProcessBuffer, ReadableProcessByte, WriteableProcessBuffer};
 use kernel::syscall::{CommandReturn, SyscallDriver};
-use kernel::utilities::cells::{MapCell, OptionalCell};
+use kernel::utilities::cells::OptionalCell;
 use kernel::{ErrorCode, ProcessId};
 
-use crate::abi::digest::Algorithm;
+mod client;
+mod ops;
 
-/// Default type for an algorithm that has no peripheral configured.
-pub enum UnavailableDigest {}
+pub use client::DigestEngineClient;
+pub use ops::DigestOps;
 
-impl DigestSink for UnavailableDigest {
-    fn absorb<B: ReadByte>(&self, _data: &[B]) -> usize {
-        0
-    }
-}
+use crate::utils::abi::digest::Algorithm;
+use crate::utils::engine::EngineClient;
+use crate::utils::engine::list::EngineList;
 
-impl<AlgorithmType: DigestAlgorithm> Digest<AlgorithmType> for UnavailableDigest {
-    type Sink = Self;
-
-    fn digest(&self, _len: usize) -> Result<(), ErrorCode> {
-        Err(ErrorCode::NOSUPPORT)
-    }
-
-    fn set_client(&self, _client: &'static dyn DigestClient<AlgorithmType, Self>) {}
-}
 /// Syscall driver number.
 pub const DRIVER_NUM: usize = driver::NUM::Sha as usize;
 
@@ -81,41 +62,26 @@ mod rw_allow {
     pub const COUNT: u8 = 1;
 }
 
+#[derive(Clone, Copy, Default)]
+enum RequestState {
+    #[default]
+    Idle,
+    // no idea if engine number should be stored here
+    Active,
+}
+
+#[derive(Default)]
+pub struct App {
+    state: RequestState,
+}
+
 /// One input allow, one output allow, and one completion upcall per process.
 pub type DigestGrant = Grant<
-    (),
+    App,
     UpcallCount<{ upcall::COUNT }>,
     AllowRoCount<{ ro_allow::COUNT }>,
     AllowRwCount<{ rw_allow::COUNT }>,
 >;
-
-struct Slot<Driver: 'static> {
-    mutex: Option<&'static DriverMutex<Driver>>,
-    handle: OptionalCell<DriverMutexHandle>,
-}
-
-impl<Driver> Slot<Driver> {
-    fn new(mutex: Option<&'static DriverMutex<Driver>>) -> Self {
-        Self {
-            mutex,
-            handle: OptionalCell::empty(),
-        }
-    }
-
-    fn register(&self, client: &'static dyn DriverMutexClient) -> Result<(), ErrorCode> {
-        if let Some(mutex) = self.mutex {
-            self.handle
-                .set(mutex.add_client(client).ok_or(ErrorCode::NOMEM)?);
-        }
-        Ok(())
-    }
-
-    fn request(&self) -> Result<(), ErrorCode> {
-        self.mutex
-            .ok_or(ErrorCode::NOSUPPORT)?
-            .request(self.handle.get().ok_or(ErrorCode::RESERVE)?)
-    }
-}
 
 #[derive(Clone, Copy)]
 struct Request {
@@ -124,102 +90,7 @@ struct Request {
     input_len: usize,
     offset: usize,
     written: bool,
-}
-
-enum ActiveDriver<
-    Md5Driver: Digest<Md5> + 'static,
-    Sha1Driver: Digest<Sha1> + 'static,
-    Sha224Driver: Digest<Sha224> + 'static,
-    Sha256Driver: Digest<Sha256> + 'static,
-    Sha384Driver: Digest<Sha384> + 'static,
-    Sha512_224Driver: Digest<Sha512_224> + 'static,
-    Sha512_256Driver: Digest<Sha512_256> + 'static,
-    Sha512Driver: Digest<Sha512> + 'static,
-    Sha3_224Driver: Digest<Sha3_224> + 'static,
-    Sha3_256Driver: Digest<Sha3_256> + 'static,
-    Sha3_384Driver: Digest<Sha3_384> + 'static,
-    Sha3_512Driver: Digest<Sha3_512> + 'static,
-    Sm3Driver: Digest<Sm3> + 'static,
-> {
-    Md5(DriverMutexRef<Md5Driver>),
-    Sha1(DriverMutexRef<Sha1Driver>),
-    Sha224(DriverMutexRef<Sha224Driver>),
-    Sha256(DriverMutexRef<Sha256Driver>),
-    Sha384(DriverMutexRef<Sha384Driver>),
-    Sha512_224(DriverMutexRef<Sha512_224Driver>),
-    Sha512_256(DriverMutexRef<Sha512_256Driver>),
-    Sha512(DriverMutexRef<Sha512Driver>),
-    Sha3_224(DriverMutexRef<Sha3_224Driver>),
-    Sha3_256(DriverMutexRef<Sha3_256Driver>),
-    Sha3_384(DriverMutexRef<Sha3_384Driver>),
-    Sha3_512(DriverMutexRef<Sha3_512Driver>),
-    Sm3(DriverMutexRef<Sm3Driver>),
-}
-
-impl<
-    Md5Driver: Digest<Md5>,
-    Sha1Driver: Digest<Sha1>,
-    Sha224Driver: Digest<Sha224>,
-    Sha256Driver: Digest<Sha256>,
-    Sha384Driver: Digest<Sha384>,
-    Sha512_224Driver: Digest<Sha512_224>,
-    Sha512_256Driver: Digest<Sha512_256>,
-    Sha512Driver: Digest<Sha512>,
-    Sha3_224Driver: Digest<Sha3_224>,
-    Sha3_256Driver: Digest<Sha3_256>,
-    Sha3_384Driver: Digest<Sha3_384>,
-    Sha3_512Driver: Digest<Sha3_512>,
-    Sm3Driver: Digest<Sm3>,
->
-    ActiveDriver<
-        Md5Driver,
-        Sha1Driver,
-        Sha224Driver,
-        Sha256Driver,
-        Sha384Driver,
-        Sha512_224Driver,
-        Sha512_256Driver,
-        Sha512Driver,
-        Sha3_224Driver,
-        Sha3_256Driver,
-        Sha3_384Driver,
-        Sha3_512Driver,
-        Sm3Driver,
-    >
-{
-    fn release(self) {
-        match self {
-            Self::Md5(guard) => drop(guard),
-            Self::Sha1(guard) => drop(guard),
-            Self::Sha224(guard) => drop(guard),
-            Self::Sha256(guard) => drop(guard),
-            Self::Sha384(guard) => drop(guard),
-            Self::Sha512(guard) => drop(guard),
-            Self::Sha512_224(guard) => drop(guard),
-            Self::Sha512_256(guard) => drop(guard),
-            Self::Sha3_224(guard) => drop(guard),
-            Self::Sha3_256(guard) => drop(guard),
-            Self::Sha3_384(guard) => drop(guard),
-            Self::Sha3_512(guard) => drop(guard),
-            Self::Sm3(guard) => drop(guard),
-        }
-    }
-}
-
-fn begin<AlgorithmType: DigestAlgorithm, Driver: Digest<AlgorithmType> + 'static>(
-    resource: DriverMutexAny,
-    client: &'static dyn DigestClient<AlgorithmType, Driver::Sink>,
-    len: usize,
-) -> Result<DriverMutexRef<Driver>, ErrorCode> {
-    // debug!("Entered begin");
-    let driver = resource
-        .downcast::<Driver>()
-        .map_err(|_| ErrorCode::INVAL)?;
-    // debug!("Set the client");
-    driver.set_client(client);
-    // debug!("Start digest");
-    driver.digest(len)?;
-    Ok(driver)
+    started: bool,
 }
 
 /// One digest syscall interface spanning independent or shared peripherals.
@@ -227,334 +98,109 @@ fn begin<AlgorithmType: DigestAlgorithm, Driver: Digest<AlgorithmType> + 'static
 /// Multiple algorithm slots may refer to the same mutex. Boards must not
 /// wrap a shared peripheral in different mutex instances. The active guard
 /// is retained until completion, even if the requesting process exits.
-pub struct DigestDriver<
-    Md5Driver: Digest<Md5> + 'static = UnavailableDigest,
-    Sha1Driver: Digest<Sha1> + 'static = UnavailableDigest,
-    Sha224Driver: Digest<Sha224> + 'static = UnavailableDigest,
-    Sha256Driver: Digest<Sha256> + 'static = UnavailableDigest,
-    Sha384Driver: Digest<Sha384> + 'static = UnavailableDigest,
-    Sha512_224Driver: Digest<Sha512_224> + 'static = UnavailableDigest,
-    Sha512_256Driver: Digest<Sha512_256> + 'static = UnavailableDigest,
-    Sha512Driver: Digest<Sha512> + 'static = UnavailableDigest,
-    Sha3_224Driver: Digest<Sha3_224> + 'static = UnavailableDigest,
-    Sha3_256Driver: Digest<Sha3_256> + 'static = UnavailableDigest,
-    Sha3_384Driver: Digest<Sha3_384> + 'static = UnavailableDigest,
-    Sha3_512Driver: Digest<Sha3_512> + 'static = UnavailableDigest,
-    Sm3Driver: Digest<Sm3> + 'static = UnavailableDigest,
-> {
+pub struct DigestDriver<L: 'static, const N: usize> {
     apps: DigestGrant,
-    md5: Slot<Md5Driver>,
-    sha1: Slot<Sha1Driver>,
-    sha224: Slot<Sha224Driver>,
-    sha256: Slot<Sha256Driver>,
-    sha384: Slot<Sha384Driver>,
-    sha512: Slot<Sha512Driver>,
-    sha512_224: Slot<Sha512_224Driver>,
-    sha512_256: Slot<Sha512_256Driver>,
-    sha3_224: Slot<Sha3_224Driver>,
-    sha3_256: Slot<Sha3_256Driver>,
-    sha3_384: Slot<Sha3_384Driver>,
-    sha3_512: Slot<Sha3_512Driver>,
-    sm3: Slot<Sm3Driver>,
-    request: Cell<Option<Request>>,
-    active: MapCell<
-        ActiveDriver<
-            Md5Driver,
-            Sha1Driver,
-            Sha224Driver,
-            Sha256Driver,
-            Sha384Driver,
-            Sha512_224Driver,
-            Sha512_256Driver,
-            Sha512Driver,
-            Sha3_224Driver,
-            Sha3_256Driver,
-            Sha3_384Driver,
-            Sha3_512Driver,
-            Sm3Driver,
-        >,
-    >,
+    engines: L,
+    inflight: [OptionalCell<Request>; N],
 }
 
-impl<
-    Md5Driver: Digest<Md5> + 'static,
-    Sha1Driver: Digest<Sha1> + 'static,
-    Sha224Driver: Digest<Sha224> + 'static,
-    Sha256Driver: Digest<Sha256> + 'static,
-    Sha384Driver: Digest<Sha384> + 'static,
-    Sha512_224Driver: Digest<Sha512_224> + 'static,
-    Sha512_256Driver: Digest<Sha512_256> + 'static,
-    Sha512Driver: Digest<Sha512> + 'static,
-    Sha3_224Driver: Digest<Sha3_224> + 'static,
-    Sha3_256Driver: Digest<Sha3_256> + 'static,
-    Sha3_384Driver: Digest<Sha3_384> + 'static,
-    Sha3_512Driver: Digest<Sha3_512> + 'static,
-    Sm3Driver: Digest<Sm3> + 'static,
->
-    DigestDriver<
-        Md5Driver,
-        Sha1Driver,
-        Sha224Driver,
-        Sha256Driver,
-        Sha384Driver,
-        Sha512_224Driver,
-        Sha512_256Driver,
-        Sha512Driver,
-        Sha3_224Driver,
-        Sha3_256Driver,
-        Sha3_384Driver,
-        Sha3_512Driver,
-        Sm3Driver,
-    >
+impl<L, const N: usize> DigestDriver<L, N>
+where
+    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
 {
     /// Create the capsule with optional per-algorithm mutexes.
     ///
     /// Call [`Self::register`] after placing the capsule in static memory.
-    pub fn new(
-        apps: DigestGrant,
-        md5: Option<&'static DriverMutex<Md5Driver>>,
-        sha1: Option<&'static DriverMutex<Sha1Driver>>,
-        sha224: Option<&'static DriverMutex<Sha224Driver>>,
-        sha256: Option<&'static DriverMutex<Sha256Driver>>,
-        sha384: Option<&'static DriverMutex<Sha384Driver>>,
-        sha512_224: Option<&'static DriverMutex<Sha512_224Driver>>,
-        sha512_256: Option<&'static DriverMutex<Sha512_256Driver>>,
-        sha512: Option<&'static DriverMutex<Sha512Driver>>,
-        sha3_224: Option<&'static DriverMutex<Sha3_224Driver>>,
-        sha3_256: Option<&'static DriverMutex<Sha3_256Driver>>,
-        sha3_384: Option<&'static DriverMutex<Sha3_384Driver>>,
-        sha3_512: Option<&'static DriverMutex<Sha3_512Driver>>,
-        sm3: Option<&'static DriverMutex<Sm3Driver>>,
-    ) -> Self {
+    pub fn new(apps: DigestGrant, engines: L) -> Self {
+        const { assert!(L::LEN as usize == N, "N must equal the number of engines") };
         Self {
             apps,
-            md5: Slot::new(md5),
-            sha1: Slot::new(sha1),
-            sha224: Slot::new(sha224),
-            sha256: Slot::new(sha256),
-            sha384: Slot::new(sha384),
-            sha512_224: Slot::new(sha512_224),
-            sha512_256: Slot::new(sha512_256),
-            sha512: Slot::new(sha512),
-            sha3_224: Slot::new(sha3_224),
-            sha3_256: Slot::new(sha3_256),
-            sha3_384: Slot::new(sha3_384),
-            sha3_512: Slot::new(sha3_512),
-            sm3: Slot::new(sm3),
-            request: Cell::new(None),
-            active: MapCell::empty(),
+            engines,
+            inflight: from_fn(|_| OptionalCell::empty()),
         }
     }
 
-    /// Register once with every configured mutex, sharing a handle when
-    /// several algorithms use the same mutex. Returns NOMEM if a mutex
-    /// has no client capacity; earlier registrations remain installed.
     pub fn register(&'static self) -> Result<(), ErrorCode> {
-        let client: &'static dyn DriverMutexClient = self;
-        self.md5.register(client)?;
-        self.sha1.register(client)?;
-        self.sha224.register(client)?;
-        self.sha256.register(client)?;
-        self.sha384.register(client)?;
-        self.sha512.register(client)?;
-        self.sha512_224.register(client)?;
-        self.sha512_256.register(client)?;
-        self.sha3_224.register(client)?;
-        self.sha3_256.register(client)?;
-        self.sha3_384.register(client)?;
-        self.sha3_512.register(client)?;
-        self.sm3.register(client)?;
-        Ok(())
+        self.engines.register(self, 0)
     }
 
     fn start(&self, processid: ProcessId, algorithm: Algorithm) -> Result<(), ErrorCode> {
-        // debug!("Entered the start, requested: {:?}", algorithm);
-        let supported = match algorithm {
-            Algorithm::Md5 => self.md5.mutex.is_some(),
-            Algorithm::Sha1 => self.sha1.mutex.is_some(),
-            Algorithm::Sha224 => self.sha224.mutex.is_some(),
-            Algorithm::Sha256 => self.sha256.mutex.is_some(),
-            Algorithm::Sha384 => self.sha384.mutex.is_some(),
-            Algorithm::Sha512_224 => self.sha512_224.mutex.is_some(),
-            Algorithm::Sha512_256 => self.sha512_256.mutex.is_some(),
-            Algorithm::Sha512 => self.sha512.mutex.is_some(),
-            Algorithm::Sha3_224 => self.sha3_224.mutex.is_some(),
-            Algorithm::Sha3_256 => self.sha3_256.mutex.is_some(),
-            Algorithm::Sha3_384 => self.sha3_384.mutex.is_some(),
-            Algorithm::Sha3_512 => self.sha3_512.mutex.is_some(),
-            Algorithm::Sm3 => self.sm3.mutex.is_some(),
-        };
-        if !supported {
-            // debug!("Not supported");
-            return Err(ErrorCode::NOSUPPORT);
-        }
-        if self.request.get().is_some() {
-            // debug!("BUSY!");
-            return Err(ErrorCode::BUSY);
-        }
-        let input_len = self
+        let (engine, input_len) = self
             .apps
-            .enter(processid, |_, buffers| {
-                // debug!("Check output buffer");
-                let output = buffers
-                    .get_readwrite_processbuffer(rw_allow::OUTPUT)
-                    .map_err(|_| ErrorCode::RESERVE)?;
-
-                // debug!("Check output buffer size");
-                if output.len() < algorithm.digest_len() {
-                    return Err(ErrorCode::SIZE);
+            .enter(processid, |app, kernel_data| {
+                if !matches!(app.state, RequestState::Idle) {
+                    return Err(ErrorCode::BUSY);
                 }
-                // debug!("Check input buffer");
-                let input = buffers
-                    .get_readonly_processbuffer(ro_allow::INPUT)
-                    .map_err(|_| ErrorCode::RESERVE)?;
-                Ok(input.len())
+                let input_len = check_allows(kernel_data, algorithm)?;
+                let idle = |e| self.inflight[e as usize].get().is_none();
+                let engine = self.engines.select(algorithm, 0, &idle)?;
+                app.state = RequestState::Active;
+                Ok((engine, input_len))
             })
             .map_err(ErrorCode::from)??;
-
-        // debug!("Set the request");
-        self.request.set(Some(Request {
+        self.inflight[engine as usize].set(Request {
             processid,
             algorithm,
             input_len,
             offset: 0,
             written: false,
-        }));
-        // debug!("Request the mutex resource");
-        let result = match algorithm {
-            Algorithm::Md5 => self.md5.request(),
-            Algorithm::Sha1 => self.sha1.request(),
-            Algorithm::Sha224 => self.sha224.request(),
-            Algorithm::Sha256 => self.sha256.request(),
-            Algorithm::Sha384 => self.sha384.request(),
-            Algorithm::Sha512_224 => self.sha512_224.request(),
-            Algorithm::Sha512_256 => self.sha512_256.request(),
-            Algorithm::Sha512 => self.sha512.request(),
-            Algorithm::Sha3_224 => self.sha3_224.request(),
-            Algorithm::Sha3_256 => self.sha3_256.request(),
-            Algorithm::Sha3_384 => self.sha3_384.request(),
-            Algorithm::Sha3_512 => self.sha3_512.request(),
-            Algorithm::Sm3 => self.sm3.request(),
+            started: false,
+        });
+        self.engines.request(engine).inspect_err(|_| {
+            self.inflight[engine as usize].clear();
+            self.set_state(processid, RequestState::Idle)
+        })
+    }
+
+    fn finish(&self, e: u8, result: Result<(), ErrorCode>) {
+        let Some(request) = self.inflight[e as usize].take() else {
+            return;
         };
-        if result.is_err() {
-            self.request.set(None);
-        }
-        //debug!("Init successful");
-        result
+        let result = result.and(if request.written {
+            Ok(())
+        } else {
+            Err(ErrorCode::FAIL)
+        });
+        let length = if result.is_ok() {
+            request.algorithm.digest_len()
+        } else {
+            0
+        };
+        let _ = self.apps.enter(request.processid, |app, kernel_data| {
+            app.state = RequestState::Idle;
+            let _ = kernel_data.schedule_upcall(upcall::HASH, (into_statuscode(result), length, 0));
+        });
     }
 
-    fn read<S: DigestSink>(&self, sink: &S) -> Result<usize, ErrorCode> {
-        let mut request = self.request.get().ok_or(ErrorCode::OFF)?;
-        let remaining = request.input_len - request.offset;
-        if remaining == 0 {
-            return Err(ErrorCode::ALREADY);
-        }
-        self.apps
-            .enter(request.processid, |_, buffers| {
-                buffers
-                    .get_readonly_processbuffer(ro_allow::INPUT)
-                    .map_err(|_| ErrorCode::RESERVE)?
-                    .enter(|source| {
-                        let src = source
-                            .iter()
-                            .as_slice()
-                            .get(request.offset..request.input_len)
-                            .ok_or(ErrorCode::SIZE)?;
-                        let n = sink.absorb(src);
-                        if n == 0 || n > remaining {
-                            return Err(ErrorCode::SIZE);
-                        }
-                        request.offset += n;
-                        self.request.set(Some(request));
-                        Ok(n)
-                    })
-                    .map_err(|_| ErrorCode::RESERVE)?
-            })
-            .map_err(ErrorCode::from)?
+    fn set_state(&self, processid: ProcessId, state: RequestState) {
+        let _ = self.apps.enter(processid, |app, _| app.state = state);
     }
 
-    fn write(&self, digest: &[u8]) -> Result<(), ErrorCode> {
-        let mut request = self.request.get().ok_or(ErrorCode::OFF)?;
-        if request.written || request.offset != request.input_len {
-            return Err(ErrorCode::FAIL);
-        }
-        if digest.len() != request.algorithm.digest_len() {
-            return Err(ErrorCode::SIZE);
-        }
-        self.apps
-            .enter(request.processid, |_, buffers| {
-                buffers
-                    .get_readwrite_processbuffer(0)
-                    .map_err(|_| ErrorCode::RESERVE)?
-                    .mut_enter(|output| {
-                        if output.len() < digest.len() {
-                            return Err(ErrorCode::SIZE);
-                        }
-                        output[..digest.len()].copy_from_slice_or_err(digest)
-                    })
-                    .map_err(|_| ErrorCode::RESERVE)?
-            })
-            .map_err(ErrorCode::from)??;
-        request.written = true;
-        self.request.set(Some(request));
-        Ok(())
-    }
-
-    fn finish(&self, result: Result<(), ErrorCode>) {
-        // debug!("Entered finish");
-        //debug!("Result: {:?}", result);
-        let request = self.request.take();
-        self.active.take().map(ActiveDriver::release);
-        if let Some(request) = request {
-            // debug!("There is a request");
-            let result = result.and(if request.written {
-                Ok(())
-            } else {
-                Err(ErrorCode::FAIL)
-            });
-            let length = if result.is_ok() {
-                request.algorithm.digest_len()
-            } else {
-                0
-            };
-            //debug!("Enter the app");
-            let _ = self.apps.enter(request.processid, |_, buffers| {
-                let _ = buffers.schedule_upcall(upcall::HASH, (into_statuscode(result), length, 0));
-            });
+    fn update(&self, e: u8, f: impl FnOnce(&mut Request)) {
+        let slot = &self.inflight[e as usize];
+        if let Some(mut request) = slot.get() {
+            f(&mut request);
+            slot.set(request);
         }
     }
 }
 
-impl<
-    Md5Driver: Digest<Md5> + 'static,
-    Sha1Driver: Digest<Sha1> + 'static,
-    Sha224Driver: Digest<Sha224> + 'static,
-    Sha256Driver: Digest<Sha256> + 'static,
-    Sha384Driver: Digest<Sha384> + 'static,
-    Sha512_224Driver: Digest<Sha512_224> + 'static,
-    Sha512_256Driver: Digest<Sha512_256> + 'static,
-    Sha512Driver: Digest<Sha512> + 'static,
-    Sha3_224Driver: Digest<Sha3_224> + 'static,
-    Sha3_256Driver: Digest<Sha3_256> + 'static,
-    Sha3_384Driver: Digest<Sha3_384> + 'static,
-    Sha3_512Driver: Digest<Sha3_512> + 'static,
-    Sm3Driver: Digest<Sm3> + 'static,
-> SyscallDriver
-    for DigestDriver<
-        Md5Driver,
-        Sha1Driver,
-        Sha224Driver,
-        Sha256Driver,
-        Sha384Driver,
-        Sha512_224Driver,
-        Sha512_256Driver,
-        Sha512Driver,
-        Sha3_224Driver,
-        Sha3_256Driver,
-        Sha3_384Driver,
-        Sha3_512Driver,
-        Sm3Driver,
-    >
+fn check_allows(kernel_data: &GrantKernelData, algorithm: Algorithm) -> Result<usize, ErrorCode> {
+    let output = kernel_data
+        .get_readwrite_processbuffer(rw_allow::OUTPUT)
+        .map_err(|_| ErrorCode::RESERVE)?;
+    if output.len() < algorithm.digest_len() {
+        return Err(ErrorCode::SIZE);
+    }
+    let input = kernel_data
+        .get_readonly_processbuffer(ro_allow::INPUT)
+        .map_err(|_| ErrorCode::RESERVE)?;
+    Ok(input.len())
+}
+
+impl<L, const N: usize> SyscallDriver for DigestDriver<L, N>
+where
+    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
 {
     fn command(
         &self,
@@ -577,150 +223,96 @@ impl<
     }
 }
 
-impl<
-    Md5Driver: Digest<Md5> + 'static,
-    Sha1Driver: Digest<Sha1> + 'static,
-    Sha224Driver: Digest<Sha224> + 'static,
-    Sha256Driver: Digest<Sha256> + 'static,
-    Sha384Driver: Digest<Sha384> + 'static,
-    Sha512_224Driver: Digest<Sha512_224> + 'static,
-    Sha512_256Driver: Digest<Sha512_256> + 'static,
-    Sha512Driver: Digest<Sha512> + 'static,
-    Sha3_224Driver: Digest<Sha3_224> + 'static,
-    Sha3_256Driver: Digest<Sha3_256> + 'static,
-    Sha3_384Driver: Digest<Sha3_384> + 'static,
-    Sha3_512Driver: Digest<Sha3_512> + 'static,
-    Sm3Driver: Digest<Sm3> + 'static,
-> DriverMutexClient
-    for DigestDriver<
-        Md5Driver,
-        Sha1Driver,
-        Sha224Driver,
-        Sha256Driver,
-        Sha384Driver,
-        Sha512_224Driver,
-        Sha512_256Driver,
-        Sha512Driver,
-        Sha3_224Driver,
-        Sha3_256Driver,
-        Sha3_384Driver,
-        Sha3_512Driver,
-        Sm3Driver,
-    >
+impl<L, const N: usize> EngineClient<Algorithm, usize> for DigestDriver<L, N>
+where
+    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
 {
-    fn ready(&'static self, resource: DriverMutexAny) {
-        // debug!("Entered ready");
-        let Some(request) = self.request.get() else {
-            return;
-        };
-        // Check if the app is alive
-        // debug!("Entered ready");
-        let result = self
-            .apps
-            .enter(request.processid, |_, _| ())
-            .map_err(ErrorCode::from);
-        if let Err(error) = result {
-            drop(resource);
-            self.finish(Err(error));
-            return;
+    fn pending_op(&self, engine: u8) -> Option<(Algorithm, usize)> {
+        let request = self.inflight[engine as usize]
+            .get()
+            .filter(|r| !r.started)?;
+        if self.apps.enter(request.processid, |_, _| ()).is_err() {
+            self.inflight[engine as usize].clear();
+            return None;
         }
-        //debug!("All the checks passed, start the operation");
-        let result = match request.algorithm {
-            Algorithm::Md5 => {
-                begin::<Md5, Md5Driver>(resource, self, request.input_len).map(ActiveDriver::Md5)
-            }
-            Algorithm::Sha1 => {
-                begin::<Sha1, Sha1Driver>(resource, self, request.input_len).map(ActiveDriver::Sha1)
-            }
-            Algorithm::Sha224 => begin::<Sha224, Sha224Driver>(resource, self, request.input_len)
-                .map(ActiveDriver::Sha224),
-            Algorithm::Sha256 => begin::<Sha256, Sha256Driver>(resource, self, request.input_len)
-                .map(ActiveDriver::Sha256),
-            Algorithm::Sha384 => begin::<Sha384, Sha384Driver>(resource, self, request.input_len)
-                .map(ActiveDriver::Sha384),
-            Algorithm::Sha512 => begin::<Sha512, Sha512Driver>(resource, self, request.input_len)
-                .map(ActiveDriver::Sha512),
-            Algorithm::Sha512_224 => {
-                begin::<Sha512_224, Sha512_224Driver>(resource, self, request.input_len)
-                    .map(ActiveDriver::Sha512_224)
-            }
-            Algorithm::Sha512_256 => {
-                begin::<Sha512_256, Sha512_256Driver>(resource, self, request.input_len)
-                    .map(ActiveDriver::Sha512_256)
-            }
-            Algorithm::Sha3_224 => {
-                begin::<Sha3_224, Sha3_224Driver>(resource, self, request.input_len)
-                    .map(ActiveDriver::Sha3_224)
-            }
-            Algorithm::Sha3_256 => {
-                begin::<Sha3_256, Sha3_256Driver>(resource, self, request.input_len)
-                    .map(ActiveDriver::Sha3_256)
-            }
-            Algorithm::Sha3_384 => {
-                begin::<Sha3_384, Sha3_384Driver>(resource, self, request.input_len)
-                    .map(ActiveDriver::Sha3_384)
-            }
-            Algorithm::Sha3_512 => {
-                begin::<Sha3_512, Sha3_512Driver>(resource, self, request.input_len)
-                    .map(ActiveDriver::Sha3_512)
-            }
-            Algorithm::Sm3 => {
-                begin::<Sm3, Sm3Driver>(resource, self, request.input_len).map(ActiveDriver::Sm3)
-            }
-        };
-        // debug!("Check if we actually started");
+        Some((request.algorithm, request.input_len))
+    }
+
+    fn op_started(&self, engine: u8, result: Result<(), ErrorCode>) {
         match result {
-            Ok(driver) => {
-                // debug!("START");
-                self.active.replace(driver);
-            }
-            Err(error) => self.finish(Err(error)),
+            Ok(()) => self.update(engine, |r| r.started = true),
+            Err(error) => self.finish(engine, Err(error)),
         }
     }
 }
 
-impl<
-    AlgorithmType: DigestAlgorithm,
-    S: DigestSink,
-    Md5Driver: Digest<Md5> + 'static,
-    Sha1Driver: Digest<Sha1> + 'static,
-    Sha224Driver: Digest<Sha224> + 'static,
-    Sha256Driver: Digest<Sha256> + 'static,
-    Sha384Driver: Digest<Sha384> + 'static,
-    Sha512_224Driver: Digest<Sha512_224> + 'static,
-    Sha512_256Driver: Digest<Sha512_256> + 'static,
-    Sha512Driver: Digest<Sha512> + 'static,
-    Sha3_224Driver: Digest<Sha3_224> + 'static,
-    Sha3_256Driver: Digest<Sha3_256> + 'static,
-    Sha3_384Driver: Digest<Sha3_384> + 'static,
-    Sha3_512Driver: Digest<Sha3_512> + 'static,
-    Sm3Driver: Digest<Sm3> + 'static,
-> DigestClient<AlgorithmType, S>
-    for DigestDriver<
-        Md5Driver,
-        Sha1Driver,
-        Sha224Driver,
-        Sha256Driver,
-        Sha384Driver,
-        Sha512_224Driver,
-        Sha512_256Driver,
-        Sha512Driver,
-        Sha3_224Driver,
-        Sha3_256Driver,
-        Sha3_384Driver,
-        Sha3_512Driver,
-        Sm3Driver,
-    >
+impl<L, const N: usize> DigestEngineClient for DigestDriver<L, N>
+where
+    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
 {
-    fn read_input(&self, sink: &S) -> Result<usize, ErrorCode> {
-        self.read(sink)
+    fn read_input(
+        &self,
+        e: u8,
+        absorb: &mut dyn FnMut(&[ReadableProcessByte]) -> usize,
+    ) -> Result<usize, ErrorCode> {
+        let mut request = self.inflight[e as usize].get().ok_or(ErrorCode::OFF)?;
+        let remaining = request.input_len - request.offset;
+        if remaining == 0 {
+            return Err(ErrorCode::ALREADY);
+        }
+        let n = self.apps.enter(request.processid, |_, kernel_data| {
+            kernel_data
+                .get_readonly_processbuffer(ro_allow::INPUT)
+                .map_err(|_| ErrorCode::RESERVE)?
+                .enter(|source| {
+                    let src = source
+                        .iter()
+                        .as_slice()
+                        .get(request.offset..request.input_len)
+                        .ok_or(ErrorCode::SIZE)?;
+                    let n = absorb(src);
+                    if n == 0 || n > remaining {
+                        Err(ErrorCode::SIZE)
+                    } else {
+                        Ok(n)
+                    }
+                })
+                .map_err(|_| ErrorCode::RESERVE)?
+        })??;
+        request.offset += n;
+        self.inflight[e as usize].set(request);
+        Ok(n)
     }
 
-    fn write_digest(&self, digest: &AlgorithmType::Output) -> Result<(), ErrorCode> {
-        self.write(digest.as_ref())
+    fn write_digest(&self, e: u8, digest: &[u8]) -> Result<(), ErrorCode> {
+        let mut request = self.inflight[e as usize].get().ok_or(ErrorCode::OFF)?;
+        if request.written || request.offset != request.input_len {
+            return Err(ErrorCode::FAIL);
+        }
+        if digest.len() != request.algorithm.digest_len() {
+            return Err(ErrorCode::SIZE);
+        }
+
+        self.apps
+            .enter(request.processid, |_, kernel_data| {
+                kernel_data
+                    .get_readwrite_processbuffer(rw_allow::OUTPUT)
+                    .map_err(|_| ErrorCode::RESERVE)?
+                    .mut_enter(|output| {
+                        if output.len() < digest.len() {
+                            return Err(ErrorCode::SIZE);
+                        }
+                        output[..digest.len()].copy_from_slice_or_err(digest)
+                    })
+                    .map_err(|_| ErrorCode::RESERVE)?
+            })
+            .map_err(ErrorCode::from)??;
+        request.written = true;
+        self.inflight[e as usize].set(request);
+        Ok(())
     }
 
-    fn digest_done(&self, result: Result<(), ErrorCode>) {
-        self.finish(result);
+    fn op_done(&self, e: u8, result: Result<(), ErrorCode>) {
+        self.finish(e, result);
     }
 }
