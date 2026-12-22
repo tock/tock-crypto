@@ -68,7 +68,7 @@ impl<D: 'static, K: OpSet<D> + 'static> Engine<D, K> {
         }
     }
 
-    pub(crate) fn register(
+    pub fn register(
         &'static self,
         client: &'static <K::Protocol as EngineProtocol>::Client,
         index: u8,
@@ -80,12 +80,12 @@ impl<D: 'static, K: OpSet<D> + 'static> Engine<D, K> {
         Ok(())
     }
 
-    pub(crate) fn request(&self) -> Result<(), ErrorCode> {
+    pub fn request(&self) -> Result<(), ErrorCode> {
         self.mutex
             .request(self.handle.get().ok_or(ErrorCode::RESERVE)?)
     }
 
-    pub(crate) fn release(&self) {
+    pub fn release(&self) {
         self.guard.take();
     }
 
@@ -93,7 +93,7 @@ impl<D: 'static, K: OpSet<D> + 'static> Engine<D, K> {
         self.index.get()
     }
 
-    pub(crate) fn client(&self) -> Option<&'static <K::Protocol as EngineProtocol>::Client> {
+    pub fn client(&self) -> Option<&'static <K::Protocol as EngineProtocol>::Client> {
         self.client.get()
     }
 }
