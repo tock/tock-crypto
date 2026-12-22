@@ -34,7 +34,7 @@ mod client;
 mod ops;
 
 pub use client::{DigestEngineClient, DigestProtocol};
-pub use ops::DigestOps;
+pub use ops::{AsDigestClient, DigestAlgs, DigestOps};
 
 use crate::core::{EngineClient, EngineList};
 use crate::digest::abi::Algorithm;
