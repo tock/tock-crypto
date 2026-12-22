@@ -14,9 +14,9 @@ pub trait HmacSink {
 }
 
 /// Computes an HMAC using digest algorithm `A`.
-pub trait Hmac<A: DigestAlgorithm> {
+pub trait Hmac<'a, A: DigestAlgorithm> {
     /// The sink type passed to the client's data callbacks.
-    type Sink: HmacSink;
+    type Sink: HmacSink + 'a;
 
     /// Maximum number of keys can be read per operation.
     const NUM_KEY_READS: usize;
@@ -25,7 +25,7 @@ pub trait Hmac<A: DigestAlgorithm> {
     fn authorize(&self, data_len: usize, key_len: usize) -> Result<(), ErrorCode>;
 
     /// Set the client that will receive callbacks for HMAC operations.
-    fn set_client(&self, client: &'static dyn HmacClient<A, Self::Sink>);
+    fn set_client(&self, client: &'a dyn HmacClient<A, Self::Sink>);
 }
 
 /// Client callbacks for [`Hmac`] operations.
