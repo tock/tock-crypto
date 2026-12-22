@@ -33,11 +33,11 @@ mod abi;
 mod client;
 mod ops;
 
+pub use abi::{Algorithm, AlgorithmId};
 pub use client::{DigestEngineClient, DigestProtocol};
 pub use ops::{AsDigestClient, DigestAlgs, DigestOps};
 
 use crate::core::{EngineClient, EngineList};
-use crate::digest::abi::Algorithm;
 
 /// Syscall driver number.
 pub const DRIVER_NUM: usize = driver::NUM::Sha as usize;
