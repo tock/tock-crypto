@@ -33,7 +33,7 @@ macro_rules! digest_algorithm {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $name;
 
-        impl DigestAlgorithm for $name {
+        impl super::DigestAlgorithm for $name {
             const DIGEST_LEN: usize = $digest_len;
             const BLOCK_LEN: usize = $block_len;
             const ZEROED: Self::Output = [0u8; $digest_len];
@@ -42,19 +42,21 @@ macro_rules! digest_algorithm {
     };
 }
 
-digest_algorithm!(Md5, 16, 512 >> 3);
-digest_algorithm!(Sha1, 20, 512 >> 3);
-digest_algorithm!(Sha224, 28, 512 >> 3);
-digest_algorithm!(Sha256, 32, 512 >> 3);
-digest_algorithm!(Sha384, 48, 1024 >> 3);
-digest_algorithm!(Sha512_224, 28, 1024 >> 3);
-digest_algorithm!(Sha512_256, 32, 1024 >> 3);
-digest_algorithm!(Sha512, 64, 1024 >> 3);
-digest_algorithm!(Sha3_224, 28, 1152 >> 3);
-digest_algorithm!(Sha3_256, 32, 1088 >> 3);
-digest_algorithm!(Sha3_384, 48, 832 >> 3);
-digest_algorithm!(Sha3_512, 64, 576 >> 3);
-digest_algorithm!(Sm3, 32, 512 >> 3);
+pub mod algos {
+    digest_algorithm!(Md5, 16, 512 >> 3);
+    digest_algorithm!(Sha1, 20, 512 >> 3);
+    digest_algorithm!(Sha224, 28, 512 >> 3);
+    digest_algorithm!(Sha256, 32, 512 >> 3);
+    digest_algorithm!(Sha384, 48, 1024 >> 3);
+    digest_algorithm!(Sha512_224, 28, 1024 >> 3);
+    digest_algorithm!(Sha512_256, 32, 1024 >> 3);
+    digest_algorithm!(Sha512, 64, 1024 >> 3);
+    digest_algorithm!(Sha3_224, 28, 1152 >> 3);
+    digest_algorithm!(Sha3_256, 32, 1088 >> 3);
+    digest_algorithm!(Sha3_384, 48, 832 >> 3);
+    digest_algorithm!(Sha3_512, 64, 576 >> 3);
+    digest_algorithm!(Sm3, 32, 512 >> 3);
+}
 
 mod one_shot;
 

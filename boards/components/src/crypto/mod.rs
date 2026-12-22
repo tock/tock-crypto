@@ -3,3 +3,11 @@
 // Copyright Tock Contributors 2026.
 
 //! Components for cryptographic capsules.
+
+pub mod digest;
+
+#[macro_export]
+macro_rules! count_tts {
+    () => { 0usize };
+    ($head:tt $($tail:tt)*) => { 1usize + $crate::count_tts!($($tail)*) };
+}

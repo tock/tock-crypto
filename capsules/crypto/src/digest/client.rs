@@ -1,15 +1,29 @@
+// Licensed under the Apache License, Version 2.0 or the MIT License.
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright Tock Contributors 2026.
+
 use kernel::{
     ErrorCode,
     hil::crypto::digest::{DigestAlgorithm, DigestClient, DigestSink},
     processbuffer::ReadableProcessByte,
 };
 
-use crate::utils::{
-    abi::digest::Algorithm,
-    engine::{Engine, EngineClient, OpSet},
+use crate::{
+    core::{Engine, EngineClient, EngineProtocol, OpSet},
+    digest::abi::Algorithm,
 };
 
-pub trait DigestEngineClient: EngineClient<Algorithm, usize> {
+pub struct DigestProtocol;
+
+impl EngineProtocol for DigestProtocol {
+    type Op = Algorithm;
+
+    type Args = usize;
+
+    type Client = dyn DigestEngineClient;
+}
+
+pub trait DigestEngineClient: EngineClient<DigestProtocol> {
     fn read_input(
         &self,
         e: u8,
@@ -24,7 +38,7 @@ pub trait DigestEngineClient: EngineClient<Algorithm, usize> {
 impl<D, K, A, S> DigestClient<A, S> for Engine<D, K>
 where
     D: 'static,
-    K: OpSet<D, Client = dyn DigestEngineClient> + 'static,
+    K: OpSet<D, Protocol = DigestProtocol> + 'static,
     A: DigestAlgorithm,
     S: DigestSink,
 {

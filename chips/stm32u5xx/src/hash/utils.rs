@@ -7,7 +7,10 @@
 use core::cell::Cell;
 
 use kernel::ErrorCode;
-use kernel::hil::crypto::digest::{DigestClient, Md5, Sha1, Sha224, Sha256};
+use kernel::hil::crypto::digest::{
+    DigestClient,
+    algos::{Md5, Sha1, Sha224, Sha256},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum State {

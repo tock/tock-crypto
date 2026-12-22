@@ -15,7 +15,10 @@ use cortexm33::dma_fence::CortexMDmaFence;
 use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
 use kernel::hil::crypto::ReadByte;
-use kernel::hil::crypto::digest::{Digest, DigestClient, DigestSink, Md5, Sha1, Sha224, Sha256};
+use kernel::hil::crypto::digest::{
+    Digest, DigestClient, DigestSink,
+    algos::{Md5, Sha1, Sha224, Sha256},
+};
 use kernel::utilities::StaticRef;
 use kernel::utilities::cells::{MapCell, OptionalCell};
 use kernel::utilities::dma_slice::DmaSubSliceMut;
@@ -111,7 +114,7 @@ impl<'a> Hash<'a> {
             },
             TransferMode::Dma(_) => {
                 let (Some(dma), Some(ch)) = (self.dma.get(), self.dma_channel.get()) else {
-                    return Err(ErrorCode::NODEVICE); // checked before consuming any input
+                    return Err(ErrorCode::NODEVICE);
                 };
                 let capacity = self
                     .data_buffer
@@ -121,7 +124,7 @@ impl<'a> Hash<'a> {
                     })
                     .ok_or(ErrorCode::FAIL)?;
 
-                read()?; // buffer stays in its MapCell throughout
+                read()?;
 
                 let mut buf = self.data_buffer.take().ok_or(ErrorCode::FAIL)?;
                 let filled = capacity - buf.len();
@@ -255,8 +258,7 @@ impl Hash<'_> {
         regs.cr.modify(CR::DMAE::CLEAR);
         if let Some(dma_slice) = self.dma_buffer.take() {
             let fence = unsafe { CortexMDmaFence::new() };
-            let mut subslice = unsafe { dma_slice.take(fence) };
-            subslice.reset();
+            let subslice = unsafe { dma_slice.take(fence) };
             // Reset DMA readiness for new operations
             self.transfer_mode.set(TransferMode::Dma(false));
             self.data_buffer.put(subslice);
@@ -541,7 +543,7 @@ impl DigestSink for Hash<'_> {
     }
 }
 
-impl Digest<Md5> for Hash<'static> {
+impl<'a> Digest<'a, Md5> for Hash<'a> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -552,12 +554,12 @@ impl Digest<Md5> for Hash<'static> {
         }
     }
 
-    fn set_client(&self, client: &'static dyn DigestClient<Md5, Self::Sink>) {
+    fn set_client(&self, client: &'a dyn DigestClient<Md5, Self::Sink>) {
         self.client.set(HashClient::Md5(client));
     }
 }
 
-impl Digest<Sha1> for Hash<'static> {
+impl<'a> Digest<'a, Sha1> for Hash<'a> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -568,12 +570,12 @@ impl Digest<Sha1> for Hash<'static> {
         }
     }
 
-    fn set_client(&self, client: &'static dyn DigestClient<Sha1, Self::Sink>) {
+    fn set_client(&self, client: &'a dyn DigestClient<Sha1, Self::Sink>) {
         self.client.set(HashClient::Sha1(client));
     }
 }
 
-impl Digest<Sha224> for Hash<'static> {
+impl<'a> Digest<'a, Sha224> for Hash<'a> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -584,12 +586,12 @@ impl Digest<Sha224> for Hash<'static> {
         }
     }
 
-    fn set_client(&self, client: &'static dyn DigestClient<Sha224, Self::Sink>) {
+    fn set_client(&self, client: &'a dyn DigestClient<Sha224, Self::Sink>) {
         self.client.set(HashClient::Sha224(client));
     }
 }
 
-impl Digest<Sha256> for Hash<'static> {
+impl<'a> Digest<'a, Sha256> for Hash<'a> {
     type Sink = Self;
 
     fn digest(&self, len: usize) -> Result<(), ErrorCode> {
@@ -600,7 +602,7 @@ impl Digest<Sha256> for Hash<'static> {
         }
     }
 
-    fn set_client(&self, client: &'static dyn DigestClient<Sha256, Self::Sink>) {
+    fn set_client(&self, client: &'a dyn DigestClient<Sha256, Self::Sink>) {
         self.client.set(HashClient::Sha256(client));
     }
 }

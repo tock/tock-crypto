@@ -6,32 +6,32 @@ use kernel::{
 };
 
 use crate::{
-    digest::DigestEngineClient,
-    utils::{
-        abi::digest::{Algorithm, AlgorithmId},
-        engine::{Engine, OpSet},
+    core::{Engine, EngineProtocol, OpSet},
+    digest::{
+        abi::{Algorithm, AlgorithmId},
+        client::DigestProtocol,
     },
 };
 
 pub trait AsDigestClient<D: 'static> {
     fn as_client<A: DigestAlgorithm>(
         &'static self,
-    ) -> &'static dyn DigestClient<A, <D as Digest<A>>::Sink>
+    ) -> &'static dyn DigestClient<A, <D as Digest<'static, A>>::Sink>
     where
-        D: Digest<A>,
+        D: Digest<'static, A>,
         A: 'static,
-        <D as Digest<A>>::Sink: 'static;
+        <D as Digest<'static, A>>::Sink: 'static;
 }
 
 impl<D: 'static, K> AsDigestClient<D> for Engine<D, K>
 where
-    K: OpSet<D, Client = dyn DigestEngineClient> + 'static,
+    K: OpSet<D, Protocol = DigestProtocol> + 'static,
 {
     fn as_client<A: DigestAlgorithm>(
         &'static self,
-    ) -> &'static dyn DigestClient<A, <D as Digest<A>>::Sink>
+    ) -> &'static dyn DigestClient<A, <D as Digest<'static, A>>::Sink>
     where
-        D: Digest<A>,
+        D: Digest<'static, A>,
     {
         self
     }
@@ -66,7 +66,7 @@ impl<D: 'static> DigestAlgs<D> for () {
 
 impl<D: 'static, A: AlgorithmId, Rest: DigestAlgs<D>> DigestAlgs<D> for (A, Rest)
 where
-    D: Digest<A>,
+    D: Digest<'static, A>,
 {
     #[inline(always)]
     fn supports(op: Algorithm) -> bool {
@@ -99,24 +99,20 @@ impl<T> DigestOps<T> {
 }
 
 impl<D: 'static, T: DigestAlgs<D> + 'static> OpSet<D> for DigestOps<T> {
-    type Op = Algorithm;
-
-    type Args = usize;
-
-    type Client = dyn DigestEngineClient;
+    type Protocol = DigestProtocol;
 
     #[inline(always)]
-    fn supports(&self, op: Self::Op) -> bool {
+    fn supports(&self, op: <Self::Protocol as EngineProtocol>::Op) -> bool {
         T::supports(op)
     }
 
     #[inline(always)]
     fn start(
         &self,
-        op: Self::Op,
+        op: <Self::Protocol as EngineProtocol>::Op,
         driver: &D,
         engine: &'static Engine<D, Self>,
-        args: Self::Args,
+        args: <Self::Protocol as EngineProtocol>::Args,
     ) -> Result<(), ErrorCode> {
         T::start(op, driver, engine, args)
     }

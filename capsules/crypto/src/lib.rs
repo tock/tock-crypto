@@ -7,5 +7,5 @@
 #![forbid(unsafe_code)]
 #![no_std]
 
+pub mod core;
 pub mod digest;
-pub mod utils;

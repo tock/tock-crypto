@@ -29,15 +29,15 @@ use kernel::syscall::{CommandReturn, SyscallDriver};
 use kernel::utilities::cells::OptionalCell;
 use kernel::{ErrorCode, ProcessId};
 
+mod abi;
 mod client;
 mod ops;
 
-pub use client::DigestEngineClient;
+pub use client::{DigestEngineClient, DigestProtocol};
 pub use ops::DigestOps;
 
-use crate::utils::abi::digest::Algorithm;
-use crate::utils::engine::EngineClient;
-use crate::utils::engine::list::EngineList;
+use crate::core::{EngineClient, EngineList};
+use crate::digest::abi::Algorithm;
 
 /// Syscall driver number.
 pub const DRIVER_NUM: usize = driver::NUM::Sha as usize;
@@ -66,7 +66,6 @@ mod rw_allow {
 enum RequestState {
     #[default]
     Idle,
-    // no idea if engine number should be stored here
     Active,
 }
 
@@ -106,7 +105,7 @@ pub struct DigestDriver<L: 'static, const N: usize> {
 
 impl<L, const N: usize> DigestDriver<L, N>
 where
-    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
+    L: EngineList<DigestProtocol>,
 {
     /// Create the capsule with optional per-algorithm mutexes.
     ///
@@ -200,7 +199,7 @@ fn check_allows(kernel_data: &GrantKernelData, algorithm: Algorithm) -> Result<u
 
 impl<L, const N: usize> SyscallDriver for DigestDriver<L, N>
 where
-    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
+    L: EngineList<DigestProtocol>,
 {
     fn command(
         &self,
@@ -223,9 +222,9 @@ where
     }
 }
 
-impl<L, const N: usize> EngineClient<Algorithm, usize> for DigestDriver<L, N>
+impl<L, const N: usize> EngineClient<DigestProtocol> for DigestDriver<L, N>
 where
-    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
+    L: EngineList<DigestProtocol>,
 {
     fn pending_op(&self, engine: u8) -> Option<(Algorithm, usize)> {
         let request = self.inflight[engine as usize]
@@ -248,7 +247,7 @@ where
 
 impl<L, const N: usize> DigestEngineClient for DigestDriver<L, N>
 where
-    L: EngineList<Algorithm, usize, dyn DigestEngineClient>,
+    L: EngineList<DigestProtocol>,
 {
     fn read_input(
         &self,

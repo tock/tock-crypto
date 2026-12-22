@@ -11,8 +11,8 @@ pub trait DigestSink {
 }
 
 /// Computes a message digest using algorithm `A`.
-pub trait Digest<A: DigestAlgorithm> {
-    type Sink: DigestSink + 'static;
+pub trait Digest<'a, A: DigestAlgorithm> {
+    type Sink: DigestSink + 'a;
 
     /// Initiate a digest operation over `len` bytes of input.
     ///
@@ -27,7 +27,7 @@ pub trait Digest<A: DigestAlgorithm> {
     fn digest(&self, len: usize) -> Result<(), ErrorCode>;
 
     /// Set the client that will receive callbacks for digest operations.
-    fn set_client(&self, client: &'static dyn DigestClient<A, Self::Sink>);
+    fn set_client(&self, client: &'a dyn DigestClient<A, Self::Sink>);
 }
 
 /// Client callbacks for [`Digest`] operations.

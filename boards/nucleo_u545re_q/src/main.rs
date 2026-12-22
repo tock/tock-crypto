@@ -7,13 +7,14 @@
 #![no_main]
 
 use capsules_crypto::List;
-use capsules_crypto::digest::{DigestDriver, DigestOps};
-use capsules_crypto::utils::engine::Engine;
+use capsules_crypto::core::Engine;
+use capsules_crypto::digest::DigestOps;
+use components::digest_component;
 use kernel::capabilities::{self, MemoryAllocationCapability};
 use kernel::component::Component;
 use kernel::debug;
 use kernel::debug::PanicResources;
-use kernel::hil::crypto::digest::{Md5, Sha256};
+use kernel::hil::crypto::digest::algos::{Md5, Sha1, Sha224, Sha256};
 use kernel::hil::gpio::{Configure, Output};
 use kernel::hil::symmetric_encryption::AES256;
 use kernel::platform::chip::Chip;
@@ -42,7 +43,7 @@ type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::Fixed
 
 type GpioDriver = components::gpio::GpioComponentType<GpioHw>;
 type DigestEngines = capsules_crypto::List![
-    Engine<stm32u545::hash::hash::Hash<'static>, DigestOps<List![Md5, Sha256]>>
+    Engine<stm32u545::hash::hash::Hash<'static>, DigestOps<List![Md5, Sha1, Sha224, Sha256]>>
 ];
 
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
@@ -562,20 +563,18 @@ unsafe fn start() -> (
 
     // Mutex for the hashing peripheral
     let hash_mutex = components::driver_mutex::DriverMutexComponent::new(&periphs.hash).finalize(
-        components::driver_mutex_component_static!(stm32u545::hash::hash::Hash<'static>, 4),
+        components::driver_mutex_component_static!(stm32u545::hash::hash::Hash<'static>, 1),
     );
 
     // Hash capsule
 
-    let hash = static_init!(
-        DigestDriver<DigestEngines, 1>,
-        DigestDriver::new(
-            board_kernel.create_grant(capsules_crypto::digest::DRIVER_NUM, &create_capability!(capabilities::MemoryAllocationCapability)),
-            capsules_crypto::list![Engine::new(hash_mutex, DigestOps::new())],
-        )
-    );
-
-    hash.register().expect("digest mutex client capacity");
+    let hash = digest_component!(
+        board_kernel,
+        capsules_crypto::digest::DRIVER_NUM,
+        create_capability!(capabilities::MemoryAllocationCapability),
+        [hash_mutex => stm32u545::hash::hash::Hash<'static>: [Md5, Sha1, Sha224, Sha256]]
+    )
+    .expect("digest mutex client capacity");
 
     let crc = components::crc::CrcComponent::new(
         board_kernel,

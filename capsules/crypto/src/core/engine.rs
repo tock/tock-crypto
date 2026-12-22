@@ -12,27 +12,39 @@ use kernel::{
     utilities::cells::{MapCell, OptionalCell},
 };
 
-pub mod list;
-
 /// What a peripheral `D` offers to one capsule, and how to start it.
 pub trait OpSet<D>: Sized {
-    /// What userspace selects
-    type Op: Copy + Eq;
-    /// What starting needs
-    type Args: Copy;
-    type Client: ?Sized + EngineClient<Self::Op, Self::Args> + 'static;
-
+    type Protocol: EngineProtocol;
     /// Supports the requested operation.
-    fn supports(&self, op: Self::Op) -> bool;
+    fn supports(&self, op: <Self::Protocol as EngineProtocol>::Op) -> bool;
 
     /// Start operation on driver.
     fn start(
         &self,
-        op: Self::Op,
+        op: <Self::Protocol as EngineProtocol>::Op,
         driver: &D,
         engine: &'static Engine<D, Self>,
-        args: Self::Args,
+        args: <Self::Protocol as EngineProtocol>::Args,
     ) -> Result<(), ErrorCode>;
+}
+
+/// What a capsule and its engines exchange.
+pub trait EngineProtocol: 'static {
+    /// What userspace selects
+    type Op: Copy + Eq;
+    /// What starting an operation needs
+    type Args: Copy;
+    /// Client callbacks
+    type Client: ?Sized + EngineClient<Self> + 'static;
+}
+
+/// Callbacks an engine makes to its client
+pub trait EngineClient<P: EngineProtocol + ?Sized> {
+    /// The operation waiting on `engine`, or `None` to skip it.
+    fn pending_op(&self, engine: u8) -> Option<(P::Op, P::Args)>;
+
+    /// The peripheral was started (`Ok`) or refused to start (`Err`).
+    fn op_started(&self, engine: u8, result: Result<(), ErrorCode>);
 }
 
 pub struct Engine<D: 'static, K: OpSet<D>> {
@@ -40,7 +52,7 @@ pub struct Engine<D: 'static, K: OpSet<D>> {
     handle: OptionalCell<DriverMutexHandle>,
     guard: MapCell<DriverMutexRef<D>>,
     index: Cell<u8>,
-    client: OptionalCell<&'static K::Client>,
+    client: OptionalCell<&'static <K::Protocol as EngineProtocol>::Client>,
     pub(crate) ops: K,
 }
 
@@ -58,7 +70,7 @@ impl<D: 'static, K: OpSet<D> + 'static> Engine<D, K> {
 
     pub(crate) fn register(
         &'static self,
-        client: &'static K::Client,
+        client: &'static <K::Protocol as EngineProtocol>::Client,
         index: u8,
     ) -> Result<(), ErrorCode> {
         self.index.set(index);
@@ -81,7 +93,7 @@ impl<D: 'static, K: OpSet<D> + 'static> Engine<D, K> {
         self.index.get()
     }
 
-    pub(crate) fn client(&self) -> Option<&'static K::Client> {
+    pub(crate) fn client(&self) -> Option<&'static <K::Protocol as EngineProtocol>::Client> {
         self.client.get()
     }
 }
@@ -106,13 +118,4 @@ impl<D: 'static, K: OpSet<D> + 'static> DriverMutexClient for Engine<D, K> {
             });
         client.op_started(e, result);
     }
-}
-
-/// Callbacks an engine makes to its client
-pub trait EngineClient<Op, Args> {
-    /// The operation waiting on `engine`, or `None` to skip it.
-    fn pending_op(&self, engine: u8) -> Option<(Op, Args)>;
-
-    /// The peripheral was started (`Ok`) or refused to start (`Err`).
-    fn op_started(&self, engine: u8, result: Result<(), ErrorCode>);
 }
